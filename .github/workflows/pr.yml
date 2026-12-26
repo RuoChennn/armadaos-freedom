@@ -5,6 +5,8 @@ name: PR
 # authenticates to a registry, so a PR cannot put anything into GHCR.
 
 on:
+  push:
+    branches: [feat/tb322fc-linux-7.4]
   pull_request:
     branches:
       - main
@@ -15,7 +17,8 @@ permissions:
   packages: read
 
 env:
-  ELDEN_74: ${{ github.event.pull_request.number == 436 && github.head_ref == 'feat/tb322fc-linux-7.4' && github.event.pull_request.head.repo.full_name == github.repository }}
+  # The only push trigger is the dedicated Elden branch in the personal fork.
+  ELDEN_74: ${{ github.event_name == 'push' && github.repository == 'RuoChennn/armadaos-freedom' }}
   BASE_IMAGE: "quay.io/fedora/fedora-bootc:44"
   IMAGE_DESC: "Armada: a gaming-focused, SteamOS-like Fedora bootc image for ARM64 handhelds"
   IMAGE_NAME: "${{ github.event.repository.name }}"
@@ -25,12 +28,13 @@ env:
   UPSTREAM_CACHE: "ghcr.io/armada-os/armada/buildcache"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   resolve:
     name: Resolve packages
+    if: github.event_name == 'pull_request' || github.repository == 'RuoChennn/armadaos-freedom'
     runs-on: ubuntu-24.04
     outputs:
       refs: ${{ steps.resolve.outputs.refs }}
@@ -314,7 +318,7 @@ jobs:
       packages: read
       actions: read
     env:
-      DISK_TAG: pr-${{ github.event.pull_request.number }}
+      DISK_TAG: pr-${{ github.event.pull_request.number || github.run_id }}
     steps:
       - name: Free build space
         uses: ublue-os/remove-unwanted-software@cc0becac701cf642c8f0a6613bbdaf5dc36b259e # v9
@@ -333,7 +337,7 @@ jobs:
       - name: Resolve bundled plugins for the PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
           set -euo pipefail
           python3 -m unittest discover -s tests -p test_plugin_sources.py
@@ -518,13 +522,13 @@ jobs:
         run: |
           grep -Ex '[[:xdigit:]]{64}  armada-kernel-7\.4\.0\.tar\.zst' \
             "${RUNNER_TEMP}/pr-kernel-test/verified/kernel-package.sha256"
-          echo 'TB322FC only · Linux 7.4.0' >> "$GITHUB_STEP_SUMMARY"
+          echo 'TB322FC only 路 Linux 7.4.0' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload validated PR initramfs
         if: ${{ !cancelled() && (env.ELDEN_74 != 'true' || success()) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: initramfs-pr${{ github.event.pull_request.number }}
+          name: initramfs-pr${{ github.event.pull_request.number || github.run_id }}
           path: ${{ runner.temp }}/pr-kernel-test/verified/
           if-no-files-found: ignore
           retention-days: 1
@@ -616,7 +620,7 @@ jobs:
       - name: Upload disk image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: armada-disk-pr${{ github.event.pull_request.number }}
+          name: armada-disk-pr${{ github.event.pull_request.number || github.run_id }}
           path: |
             output/armada-*.img.gz
             output/armada-*.img.gz.sha256
@@ -634,7 +638,7 @@ jobs:
     name: Prepare offline test package
     needs: image
     # The package matrix can be skipped even when the image build succeeds.
-    if: ${{ !cancelled() && needs.image.result == 'success' && github.base_ref == 'main' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && (github.base_ref == 'main' || github.event_name == 'push') }}
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -664,7 +668,7 @@ jobs:
 
       - name: Build an unsigned offline test candidate
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.run_id }}
           IMAGE_VERSION: ${{ needs.image.outputs.image-version }}
           IMAGE_REVISION: ${{ needs.image.outputs.image-revision }}
           ARCHIVE_ATTEMPT: ${{ needs.image.outputs.container-artifact-attempt }}
@@ -690,10 +694,10 @@ jobs:
             --origin ostree-image-signed:docker://ghcr.io/armadaos-freedom/armadaos-freedom:testing
           mv -- "${RUNNER_TEMP}/offline-build/archive/ArmadaOS-Freedom-${IMAGE_VERSION}.zip" \
             "${RUNNER_TEMP}/armada-offline-candidate-pr${PR_NUMBER}-attempt${GITHUB_RUN_ATTEMPT}.zip"
-      - name: Upload the unsigned candidate for the approved-PR signer
+      - name: Upload the unsigned offline candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ${{ runner.temp }}/armada-offline-candidate-pr${{ github.event.pull_request.number }}-attempt${{ github.run_attempt }}.zip
+          path: ${{ runner.temp }}/armada-offline-candidate-pr${{ github.event.pull_request.number || github.run_id }}-attempt${{ github.run_attempt }}.zip
           archive: false
           if-no-files-found: error
           retention-days: 3
