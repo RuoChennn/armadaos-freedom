@@ -15,6 +15,7 @@ permissions:
   packages: read
 
 env:
+  ELDEN_74: ${{ github.event.pull_request.number == 436 && github.head_ref == 'feat/tb322fc-linux-7.4' && github.event.pull_request.head.repo.full_name == github.repository }}
   BASE_IMAGE: "quay.io/fedora/fedora-bootc:44"
   IMAGE_DESC: "Armada: a gaming-focused, SteamOS-like Fedora bootc image for ARM64 handhelds"
   IMAGE_NAME: "${{ github.event.repository.name }}"
@@ -129,6 +130,10 @@ jobs:
 
       - name: Test the package ref resolver
         run: bash tests/package-ref-test.sh
+
+      - name: Select Elden 7.4 before computing the kernel package hash
+        if: env.ELDEN_74 == 'true'
+        run: bash .github/scripts/elden-74.sh kernel
 
       - name: Resolve what this PR has to build
         id: resolve
@@ -245,6 +250,12 @@ jobs:
           key: ccache-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('packages/toolchain.env') }}-${{ hashFiles(format('packages/{0}/**', matrix.package)) }}
           restore-keys: |
             ccache-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('packages/toolchain.env') }}-
+
+      - name: Use the same Elden 7.4 inputs as the package resolver
+        if: env.ELDEN_74 == 'true' && matrix.package == 'kernel'
+        run: |
+          bash .github/scripts/elden-74.sh kernel
+          test "$(packages/package-hash.sh kernel)" = "${{ matrix.hash }}"
 
       - name: Build package
         env:
@@ -471,6 +482,10 @@ jobs:
           python3 build_files/prepare-boot-tool-source.py --output "${source_dir}"
           echo "ARMADA_BOOT_TOOL_SOURCE=${source_dir}" >> "${GITHUB_ENV}"
 
+      - name: Limit the image and disk boot payload to Elden
+        if: env.ELDEN_74 == 'true'
+        run: bash .github/scripts/elden-74.sh image
+
       - name: Prepare PR kernel test artifacts
         run: mkdir -m 0755 "${RUNNER_TEMP}/pr-kernel-test"
 
@@ -498,8 +513,15 @@ jobs:
             --storage-opt=overlay.mount_program=
           oci: false
 
+      - name: Confirm the installed kernel is the 7.4 default build
+        if: env.ELDEN_74 == 'true'
+        run: |
+          grep -Ex '[[:xdigit:]]{64}  armada-kernel-7\.4\.0\.tar\.zst' \
+            "${RUNNER_TEMP}/pr-kernel-test/verified/kernel-package.sha256"
+          echo 'TB322FC only · Linux 7.4.0' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload validated PR initramfs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (env.ELDEN_74 != 'true' || success()) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: initramfs-pr${{ github.event.pull_request.number }}
@@ -634,6 +656,12 @@ jobs:
           path: ${{ runner.temp }}/oci-volumes
           merge-multiple: true
           skip-decompress: true
+      - name: Match the offline package to the Elden image
+        if: env.ELDEN_74 == 'true'
+        run: |
+          bash .github/scripts/elden-74.sh image
+          echo 'Unsigned TB322FC test candidate only. The standard signer requires all three models.' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build an unsigned offline test candidate
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
