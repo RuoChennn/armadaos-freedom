@@ -1,6 +1,10 @@
 # Linux 7.4 patches for Y700 Gen 4 (TB322FC)
 
 The package catalogue covers unchanged patches from the shared directory.
+Elden uses the shared 0208a–0208m series for both AW86937 actuators.
+The AW86927 compatible gets the driver to probe, but Linux 7.4 also
+needs the 0x9370 chip ID and AW86937 playback and suspend handling.
+The Gen 5 queue can reference the same files in a combined build.
 
 - `patches/7.4/tb322fc/0068a-drm-msm-dpu-drop-the-SM8750-DSPP-gamma-block.patch`
   source: armada
