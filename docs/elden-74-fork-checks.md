@@ -36,3 +36,12 @@ runuser -u nobody -- env PYTHONPATH=tests python3 -B -m unittest \
 - 6-005a 与 6-005b 均报告 aw86937，绑定 aw86927-haptics 并注册两个输入设备。未实际触发振动。
 - 实机 5 个指定固件哈希与仓库配置一致。gen80000_aqe.fw.xz 由 qcom-firmware-20261124-1.fc44.noarch 提供。
 - SOCCP、CDSP 早期加载报 -2，随后均有启动成功日志。检查时 SOCCP、ADSP、CDSP 均为 running。唯一失败单元 rpm-ostree-countme.service 报网络请求失败。
+
+## 2026-12-27 刷入四代单机镜像后的实测
+
+- 实际系统 20261226.b80db7d，内核及模块目录均为 7.4.0。内核来源记录为 187 个补丁、1 个 DTB。systemd-analyze 合计 12.704 秒，包含内核、initrd 和用户空间，不含此前固件阶段。本轮确认一次成功启动，未进行三次冷启动。
+- KMS 内屏 1904×3040、165 Hz，触控输入设备已枚举。Vulkan 枚举到 Adreno 830 和 Turnip，也有 llvmpipe。尚未运行固定渲染负载。Wi-Fi 已连接，hci0 和 Lenovo-Y700-Gen4 声卡已枚举。SOCCP、ADSP、CDSP 均 running。
+- 5.4.8 原镜像的 6-005a、6-005b 均报 Unexpected CHIPID value 0x9370 和 ENODEV。两侧未绑定。固件 SHA256 为 84598d2a5130f7fe6bccba5cfbcafa1341d2d5bfe2f7d1361142cb78783ce79d。
+- 此前修复构建的 aw86927.c 与 48752aef 打补丁后的源码一致。初次加载因 BTF 基准不同被拒，已自动恢复原模块。使用运行内核的 BTF 重新生成模块类型信息后，临时加载成功。两侧分别注册 event7、event8。通过 EV_FF 发送左 1、右 2、双侧 3 次，用户确认顺序和振动均正常。已释放测试效果，未写系统模块或启动分区，重启后需用包含修复的镜像复验。
+- 5.4.7 原镜像 ADC 探测因通道 0x5e 返回 EINVAL。设备树 front_cam_ntc 使用 0x75e 和 qcom,adc5-gen4，相关控制器被 15 个板级温区引用。当前系统仍有 CPU、GPU、电池等温区。修复 e690d79e 恢复 0185，201 个补丁应用成功，主机检查以及 ADC、VADC、热监控三个 ARM64 对象交叉编译通过，DTB 与原版一致。仍需在新内核上检查 ADC 绑定、15 个温区及读数变化。
+- 本轮未复测休眠，未推送修复或修改上游。
