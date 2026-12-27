@@ -94,10 +94,10 @@ for series in "${SERIES_FILES[@]}"; do
         exit 1
     fi
 done
-# Elden and Baldur share the AW86937 patches. Only deduplicate these
+# Elden and Baldur share the Gen4 ADC and AW86937 patches. Deduplicate these
 # across board queues, leaving other duplicate patches visible.
 awk '
-    /^0208[a-m]-.*\.patch$/ {
+    /^0208[a-m]-.*\.patch$/ || $0 == "0185-iio-thermal-qcom-pmic5-gen4-adc.patch" {
         if ($0 in owner && owner[$0] != FILENAME) next
         owner[$0] = FILENAME
     }

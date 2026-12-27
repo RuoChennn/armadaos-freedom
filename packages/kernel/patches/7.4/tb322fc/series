@@ -20,6 +20,7 @@
 7.4/tb322fc/0151-ASoC-codecs-add-aw88461-speaker-amplifier.patch
 0154-clk-qcom-elden-reset-live-display.patch
 0155-drm-msm-elden-pll-digital-power.patch
+0185-iio-thermal-qcom-pmic5-gen4-adc.patch
 0208a-Input-aw86927-fix-the-7-V-boost-reference-for-AW8693.patch
 0208b-Input-aw86927-widen-the-AW86938-boost-mode-mask.patch
 0208c-dt-bindings-input-awinic-aw86927-document-the-AW8693.patch

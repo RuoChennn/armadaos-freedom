@@ -1,6 +1,10 @@
 # Linux 7.4 patches for Y700 Gen 4 (TB322FC)
 
 The package catalogue covers unchanged patches from the shared directory.
+Elden also needs shared patch 0185 for the ADC5 Gen4 channels in
+sm8750-lenovo-elden-thermistors.dtsi. Without it, front_cam_ntc (0x75e)
+is decoded as an unsupported Gen3 channel and the entire ADC probe fails.
+
 Elden uses the shared 0208a–0208m series for both AW86937 actuators.
 The AW86927 compatible gets the driver to probe, but Linux 7.4 also
 needs the 0x9370 chip ID and AW86937 playback and suspend handling.
