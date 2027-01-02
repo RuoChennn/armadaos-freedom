@@ -556,7 +556,13 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          ) {
              ImguiNextColumnOrNewRow();
  
-@@ -783,6 +803,27 @@
+@@ -778,11 +798,32 @@
+         right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", swapused);
+         ImGui::SameLine(0, 1.0f);
+         ImGui::PushFont(HUDElements.sw_stats->font_small);
+-        HUDElements.TextColored(HUDElements.colors.text, "GiB");
++        HUDElements.TextColored(HUDElements.colors.text, "GiB\nSWAP");
+         ImGui::PopFont();
      }
  
      if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram_temp]) {
