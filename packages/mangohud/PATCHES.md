@@ -52,7 +52,8 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   source: armada
   Present the first HUD frame before notifying Gamescope, even over a paused game. Subsequent draws still wait for game frames.
 
-- `patches/0016-msm-peak-temperatures.patch`
+- `patches/0016-msm-cpu-gpu-telemetry.patch`
   source: armada
   Report the hottest Qualcomm CPU core and GPU sensor independently. Match
   both gpuss0 and gpuss_0 names and preserve explicit CPU sensor overrides.
+  Discover GPU devfreq nodes, fall back to thermal zones, retry per-core clock reads and mark unavailable readings.
