@@ -397,7 +397,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
              metrics.temp = hwmon_sensors["temp"].val / 1000.f;
 --- a/src/hud_elements.cpp
 +++ b/src/hud_elements.cpp
-@@ -317,18 +317,22 @@
+@@ -317,21 +317,25 @@
  
              if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_temp]){
                  ImguiNextColumnOrNewRow();
@@ -417,6 +417,9 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 +                        right_aligned_text(text_color, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(gpu->metrics.temp));
                      else
 -                        HUDElements.TextColored(HUDElements.colors.text, "°C");
+-            }
+-
+-            if (gpu->metrics.junction_temp > -1 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_junction_temp]) {
 +                        right_aligned_text(text_color, HUDElements.ralign_width, "%i", gpu->metrics.temp);
 +                    ImGui::SameLine(0, 1.0f);
 +                    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact])
@@ -427,9 +430,12 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 +                        else
 +                            HUDElements.TextColored(HUDElements.colors.text, "°C");
 +                }
-             }
- 
-             if (gpu->metrics.junction_temp > -1 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_junction_temp]) {
++            }
++
++            if (gpu->metrics.junction_temp > -1 && gpu->driver != "msm_dpu" && gpu->driver != "msm_drm" && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_junction_temp]) {
+                 ImguiNextColumnOrNewRow();
+                 if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
+                     right_aligned_text(text_color, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(gpu->metrics.junction_temp));
 @@ -366,11 +370,15 @@
  
              if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_core_clock]){
@@ -523,6 +529,33 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          }
      }
  }
+@@ -663,7 +683,7 @@
+                     ImGui::PopFont();
+                 }
+ 
+-                if (gpu->metrics.memory_temp > -1 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp]) {
++                if (gpu->metrics.memory_temp > -1 && gpu->driver != "msm_dpu" && gpu->driver != "msm_drm" && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp]) {
+                     ImguiNextColumnOrNewRow();
+                     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
+                         right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(gpu->metrics.memory_temp));
+@@ -676,7 +696,7 @@
+                         HUDElements.TextColored(HUDElements.colors.text, "°C");
+                 }
+ 
+-                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_clock]){
++                if (gpu->driver != "msm_dpu" && gpu->driver != "msm_drm" && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_clock]){
+                     ImguiNextColumnOrNewRow();
+                     right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", gpu->metrics.MemClock);
+                     ImGui::SameLine(0, 1.0f);
+@@ -727,7 +747,7 @@
+         // show only if vram is not enabled
+         if (
+             !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_vram] &&
+-            HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp]
++            gpu->driver != "msm_dpu" && gpu->driver != "msm_drm" && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp]
+         ) {
+             ImguiNextColumnOrNewRow();
+ 
 @@ -783,6 +803,27 @@
      }
  
