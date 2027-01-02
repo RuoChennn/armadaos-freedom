@@ -2,12 +2,13 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 
 --- a/src/battery.cpp
 +++ b/src/battery.cpp
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++#include <chrono>
 +#include <filesystem>
  #include <spdlog/spdlog.h>
  #include <filesystem.h>
  #include <algorithm>
-@@ -23,6 +24,9 @@
+@@ -23,6 +25,9 @@
              if (!p.is_directory())
                  continue;
  
@@ -17,7 +18,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
              std::ifstream typeFile((p.path() / "type").string());
              string type;
              if (std::getline(typeFile, type) && type == "Battery") {
-@@ -47,6 +51,7 @@
+@@ -47,6 +52,7 @@
       if (batt_count > 0) {
          current_watt = getPower();
          current_percent = getPercent();
@@ -25,7 +26,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          remaining_time = getTimeRemaining();
      }
  }
-@@ -123,64 +128,89 @@
+@@ -123,64 +129,124 @@
      return std::clamp(ratio, 0.0f, 100.0f);
  }
  
@@ -110,8 +111,10 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 -            }
 +    current_status.clear();
 +    // Never multiply UCSI negotiated limits or count the mirrored WLS supply.
-+    usb_input = -1;
-+    usb_present = false;
++    float sample = -1;
++    bool present = false;
++    std::string port;
++    int active = 0;
 +    usb_online = -1;
 +    int ports = -1;
 +    std::error_code ec;
@@ -125,10 +128,14 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 -    }
 -
 -    return power_w;
-+        usb_present = true;
++        present = true;
 +        const bool ucsi = dir.filename().string().rfind("ucsi-", 0) == 0;
 +        int online;
 +        if (std::ifstream(dir / "online") >> online) {
++            if (ucsi && online > 0) {
++                port = dir.filename().string();
++                ++active;
++            }
 +            auto& input = ucsi ? ports : usb_online;
 +            input = std::max(input, int(online > 0));
 +        }
@@ -136,18 +143,46 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 +            continue;
 +        double uw;
 +        if (std::ifstream(dir / "power_now") >> uw && uw >= 0 && std::isfinite(uw)) {
-+            usb_input = std::max(usb_input, float(uw / 1e6));
++            sample = std::max(sample, float(uw / 1e6));
 +        }
 +    }
 +
 +    if (ports >= 0)
 +        usb_online = ports;
++    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count();
++    if (active > 1 || usb_online == 0) {
++        last_usb_ms = -3000;
++        sample = active > 1 ? -1 : 0;
++    } else if (sample >= 0) {
++        last_usb_ms = now;
++        last_port = port;
++    } else if (usb_online == 1 && active == 1 && port == last_port && now - last_usb_ms < 2000) {
++        sample = usb_input.load();
++    } else {
++        last_usb_ms = -3000;
++    }
++    usb_input.store(sample);
++    usb_present.store(present);
++    static const bool elden = [] {
++        std::string model;
++        std::ifstream dt("/proc/device-tree/compatible");
++        return std::getline(dt, model, char(0)) && model == "lenovo,elden";
++    }();
 +    float watts = 0;
 +    for (int i = 0; i < batt_count; ++i) {
 +        const auto& path = battPath[i];
 +        std::ifstream status(path + "/status");
 +        if (!std::getline(status, state[i]))
 +            return -1;
++        // Elden may report Charging while the pack supplies the deficit.
++        double signed_ua = 0;
++        const bool measured = elden && batt_count == 1 && (std::ifstream(path + "/current_now") >> signed_ua);
++        if (measured) {
++            if (signed_ua < -50000) state[i] = "Discharging";
++            else if (signed_ua > 50000) state[i] = "Charging";
++            else if (state[i] != "Full") state[i] = "Not charging";
++        }
 +        current_status = state[i];
 +        if (state[i] == "Charging" || state[i] == "Full")
 +            continue;
@@ -159,7 +194,8 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 +        }
 +        if (state[i] != "Discharging")
 +            return -1;
-+        if (std::ifstream(path + "/current_now") >> ua &&
++        ua = signed_ua;
++        if ((measured || (std::ifstream(path + "/current_now") >> ua)) &&
 +            std::ifstream(path + "/voltage_now") >> uv && uv > 0)
 +            watts += std::abs(ua) * uv / 1e12;
 +        else if (std::ifstream(path + "/power_now") >> uw)
@@ -178,12 +214,14 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
  #pragma once
  #include <string>
  
-@@ -9,6 +10,12 @@
+@@ -9,6 +10,14 @@
          float getPercent();
          float getTimeRemaining();
          std::string battPath[2];
-+        float usb_input = -1;
-+        bool usb_present = false;
++        std::atomic<float> usb_input{-1};
++        long long last_usb_ms = -3000;
++        std::string last_port;
++        std::atomic<bool> usb_present{false};
 +        std::atomic<const char*> supply{"N/A"};
 +        int usb_online = -1;
 +        unsigned quiet_samples = 0;
@@ -654,7 +692,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          ImguiNextColumnOrNewRow();
          if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
              right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(mem_temp));
-@@ -1304,18 +1347,37 @@
+@@ -1304,18 +1347,35 @@
                  ImGui::SameLine(0,1.0f);
                  HUDElements.TextColored(HUDElements.colors.text, "%%");
              }
@@ -674,9 +712,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 -                }
 +                else
 +                    ImGui::SameLine(0, 4.0f);
-+                ImGui::PushFont(HUDElements.sw_stats->font_small);
 +                HUDElements.TextColored(HUDElements.colors.battery, "%s", Battery_Stats.supply.load());
-+                ImGui::PopFont();
 +            }
 +            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]) {
 +                auto power_row = [](const char* label, float watts) {
@@ -703,7 +739,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
                  if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_time]) {
                      float hours;
                      float minutes;
-@@ -1343,7 +1405,7 @@
+@@ -1343,7 +1403,7 @@
  
                      right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%s", time_buffer);
                  }
