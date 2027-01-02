@@ -18,15 +18,19 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
              std::ifstream typeFile((p.path() / "type").string());
              string type;
              if (std::getline(typeFile, type) && type == "Battery") {
-@@ -47,6 +52,7 @@
+@@ -47,6 +52,11 @@
       if (batt_count > 0) {
          current_watt = getPower();
          current_percent = getPercent();
 +        supply.store(supplyMode());
++        int raw;
++        const bool valid = batt_count == 1 && (std::ifstream(battPath[0] + "/temp") >> raw)
++            && raw >= -400 && raw <= 1200;
++        temp_deci_c.store(valid ? raw : -1000);
          remaining_time = getTimeRemaining();
      }
  }
-@@ -123,64 +129,124 @@
+@@ -123,64 +133,124 @@
      return std::clamp(ratio, 0.0f, 100.0f);
  }
  
@@ -214,7 +218,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
  #pragma once
  #include <string>
  
-@@ -9,6 +10,14 @@
+@@ -9,6 +10,15 @@
          float getPercent();
          float getTimeRemaining();
          std::string battPath[2];
@@ -223,6 +227,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 +        std::string last_port;
 +        std::atomic<bool> usb_present{false};
 +        std::atomic<const char*> supply{"N/A"};
++        std::atomic<int> temp_deci_c{-1000};
 +        int usb_online = -1;
 +        unsigned quiet_samples = 0;
 +        const char* supplyMode();
@@ -692,14 +697,31 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          ImguiNextColumnOrNewRow();
          if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
              right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(mem_temp));
-@@ -1304,18 +1347,35 @@
+@@ -1304,18 +1347,41 @@
                  ImGui::SameLine(0,1.0f);
                  HUDElements.TextColored(HUDElements.colors.text, "%%");
              }
 -            if (Battery_Stats.current_watt != 0) {
 -                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]){
 +            if (Battery_Stats.usb_present && Battery_Stats.batt_count == 1) {
-+                if (ImGui::TableGetColumnIndex() + 1 < ImGui::TableGetColumnCount())
++                ImGui::SameLine(0, 8.0f);
++                const int raw = Battery_Stats.temp_deci_c.load();
++                if (raw == -1000) {
++                    HUDElements.TextColored(HUDElements.colors.text, "N/A");
++                } else {
++                    const bool fahrenheit = HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit];
++                    const double value = fahrenheit ? raw * 0.18 + 32.0 : raw / 10.0;
++                    HUDElements.TextColored(HUDElements.colors.text, "%.0f%s", value, fahrenheit ? "°F" : "°C");
++                }
++                ImGui::SameLine(0, 8.0f);
++                HUDElements.TextColored(HUDElements.colors.battery, "%s", Battery_Stats.supply.load());
++            }
++            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]) {
++                auto power_row = [](const char* label, float watts) {
++                    if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
++                        ImGui::TableNextRow();
++                    ImguiNextColumnFirstItem();
++                    HUDElements.TextColored(HUDElements.colors.battery, "%s", label);
                      ImguiNextColumnOrNewRow();
 -                    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact] && Battery_Stats.current_watt >= 10.0f)
 -                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.0f", Battery_Stats.current_watt);
@@ -710,17 +732,6 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 -                    HUDElements.TextColored(HUDElements.colors.text, "W");
 -                    ImGui::PopFont();
 -                }
-+                else
-+                    ImGui::SameLine(0, 4.0f);
-+                HUDElements.TextColored(HUDElements.colors.battery, "%s", Battery_Stats.supply.load());
-+            }
-+            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]) {
-+                auto power_row = [](const char* label, float watts) {
-+                    if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
-+                        ImGui::TableNextRow();
-+                    ImguiNextColumnFirstItem();
-+                    HUDElements.TextColored(HUDElements.colors.battery, "%s", label);
-+                    ImguiNextColumnOrNewRow();
 +                    if (watts < 0)
 +                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "N/A");
 +                    else {
@@ -739,7 +750,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
                  if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_time]) {
                      float hours;
                      float minutes;
-@@ -1343,7 +1403,7 @@
+@@ -1343,7 +1409,7 @@
  
                      right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%s", time_buffer);
                  }
