@@ -1,0 +1,102 @@
+Subject: [PATCH] msm: report peak CPU and GPU sensor temperatures
+
+--- a/src/cpu.cpp
++++ b/src/cpu.cpp
+@@ -1,4 +1,5 @@
+ #include "cpu.h"
++#include "msm_metrics.h"
+ #include <memory>
+ #include <string>
+ #include <iostream>
+@@ -108,6 +109,7 @@
+ 
+ CPUStats::~CPUStats()
+ {
++    m_cpuTemperatures.reset();
+     if (m_cpuTempFile) {
+         fclose(m_cpuTempFile);
+         m_cpuTempFile = nullptr;
+@@ -281,6 +283,10 @@
+ }
+ 
+ bool CPUStats::ReadcpuTempFile(int& temp) {
++    if (m_cpuTemperatures) {
++        temp = m_cpuTemperatures->maximum();
++        return temp != -1;
++    }
+ 	if (!m_cpuTempFile)
+ 		return false;
+ 
+@@ -559,7 +565,7 @@
+ }
+ 
+ bool CPUStats::GetCpuFile() {
+-    if (m_cpuTempFile)
++    if (m_cpuTempFile || m_cpuTemperatures)
+         return true;
+ 
+     std::string name, path, input;
+@@ -609,9 +615,15 @@
+             // E2K (Elbrus 2000) CPU temperature module
+             find_input(path, "temp", input, "Node 0 Max");
+             break;
+-        } else if (std::regex_match(name, match, std::regex("cpu\\d*_thermal")) || std::regex_match(name, match, std::regex("cpu_[0-9]+_[0-9]+_[0-9]+_thermal"))) {
++        } else if (std::regex_match(name, match, std::regex("cpu\\d*_thermal"))) {
+             find_fallback_input(path, "temp1", input);
+             break;
++        } else if (std::regex_match(name, msm_metrics::Temperatures::cpu_pattern())) {
++            auto sensors = std::make_unique<msm_metrics::Temperatures>(hwmon, msm_metrics::Temperatures::cpu_pattern());
++            if (sensors->size()) {
++                m_cpuTemperatures = std::move(sensors);
++                return true;
++            }
+         } else if (name == "apm_xgene") {
+             find_input(path, "temp", input, "SoC Temperature");
+             break;
+--- a/src/cpu.h
++++ b/src/cpu.h
+@@ -161,6 +161,8 @@
+ 
+    FILE* powerFile {nullptr};
+ };
++
++namespace msm_metrics { class Temperatures; }
+ 
+ class CPUStats
+ {
+@@ -200,6 +202,7 @@
+    double m_cpuPeriod = 0;
+    bool m_updatedCPUs = false; // TODO use caching or just update?
+    bool m_inited = false;
++   std::unique_ptr<msm_metrics::Temperatures> m_cpuTemperatures;
+    FILE *m_cpuTempFile = nullptr;
+    std::unique_ptr<CPUPowerData> m_cpuPowerData;
+ 
+--- a/src/msm_metrics.h
++++ b/src/msm_metrics.h
+@@ -36,16 +36,22 @@
+ class Temperatures {
+     std::vector<std::ifstream> streams;
+ public:
+-    explicit Temperatures(const std::string& root = "/sys/class/hwmon")
++    static const std::regex& cpu_pattern()
++    {
++        static const std::regex pattern("cpu_[0-9]+_[0-9]+_[0-9]+_thermal");
++        return pattern;
++    }
++
++    explicit Temperatures(const std::string& root = "/sys/class/hwmon",
++                          const std::regex& pattern = std::regex("gpuss_?[0-9]+_thermal|gpu_thermal|gpu"))
+     {
+         namespace fs = std::filesystem;
+         std::error_code error;
+-        const std::regex gpu_name("gpuss_[0-9]+_thermal|gpu_thermal|gpu");
+         const std::regex temperature_file("temp[0-9]+_input");
+         for (fs::directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
+             std::ifstream name_file(it->path() / "name");
+             std::string name;
+-            if (!(name_file >> name) || !std::regex_match(name, gpu_name))
++            if (!(name_file >> name) || !std::regex_match(name, pattern))
+                 continue;
+             std::error_code sensor_error;
+             for (fs::directory_iterator sensor(it->path(), sensor_error), last;

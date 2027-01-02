@@ -51,3 +51,8 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0015-mangoapp-present-on-show.patch`
   source: armada
   Present the first HUD frame before notifying Gamescope, even over a paused game. Subsequent draws still wait for game frames.
+
+- `patches/0016-msm-peak-temperatures.patch`
+  source: armada
+  Report the hottest Qualcomm CPU core and GPU sensor independently. Match
+  both gpuss0 and gpuss_0 names and preserve explicit CPU sensor overrides.
