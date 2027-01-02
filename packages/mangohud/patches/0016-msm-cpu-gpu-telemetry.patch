@@ -556,7 +556,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          ) {
              ImguiNextColumnOrNewRow();
  
-@@ -778,11 +798,32 @@
+@@ -778,11 +798,34 @@
          right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", swapused);
          ImGui::SameLine(0, 1.0f);
          ImGui::PushFont(HUDElements.sw_stats->font_small);
@@ -566,16 +566,18 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
      }
  
      if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram_temp]) {
-+        if (ddr_mhz > 0) {
-+            if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
-+                ImGui::TableNextRow();
-+            ImguiNextColumnFirstItem();
-+            HUDElements.TextColored(HUDElements.colors.ram, "DDR");
-+            ImGui::SameLine(0, 2.0f);
-+            ImGui::PushFont(HUDElements.sw_stats->font_small);
-+            HUDElements.TextColored(HUDElements.colors.ram, "avg");
-+            ImGui::PopFont();
-+            ImguiNextColumnOrNewRow();
++        if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
++            ImGui::TableNextRow();
++        ImguiNextColumnFirstItem();
++        HUDElements.TextColored(HUDElements.colors.ram, "DDR");
++        ImGui::SameLine(0, 2.0f);
++        ImGui::PushFont(HUDElements.sw_stats->font_small);
++        HUDElements.TextColored(HUDElements.colors.ram, "avg");
++        ImGui::PopFont();
++        ImguiNextColumnOrNewRow();
++        if (ddr_mhz <= 0) {
++            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "N/A");
++        } else {
 +            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%d", ddr_mhz);
 +            ImGui::SameLine(0, 1.0f);
 +            ImGui::PushFont(HUDElements.sw_stats->font_small);
@@ -590,7 +592,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          ImguiNextColumnOrNewRow();
          if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
              right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(mem_temp));
-@@ -1304,18 +1345,28 @@
+@@ -1304,18 +1347,28 @@
                  ImGui::SameLine(0,1.0f);
                  HUDElements.TextColored(HUDElements.colors.text, "%%");
              }
@@ -630,7 +632,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
                  if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_time]) {
                      float hours;
                      float minutes;
-@@ -1343,7 +1394,7 @@
+@@ -1343,7 +1396,7 @@
  
                      right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%s", time_buffer);
                  }
@@ -649,7 +651,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
  #include <array>
  #include <fstream>
  #include <map>
-@@ -34,32 +38,53 @@
+@@ -34,32 +38,61 @@
      swapused = meminfo["SwapTotal"] - meminfo["SwapFree"];
  }
  
@@ -676,7 +678,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 +        char line[32] = {};
 +        auto count = recv(fd, line, sizeof(line)-1, 0);
 +        if (count < 0 && errno == EAGAIN && now - sent < std::chrono::seconds(2))
-+            return ddr_mhz;
++            return -1;
 +        pending = false;
 +        if (count <= 0 || now - sent > std::chrono::seconds(2)) {
 +            close(fd);
@@ -710,7 +712,18 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 -        }
 -        if (mem_temp_files.empty())
 -            SPDLOG_ERROR("failed to find known ram temp sensors");
--    }
++    static msm_metrics::Temperatures sensors("/sys/class/hwmon",
++        std::regex("ddr_?[0-9]*_thermal|ddrss_?[0-9]*_thermal|spd5118"));
++    mem_temp = sensors.maximum();
++    static std::chrono::steady_clock::time_point last_valid;
++    const int sample = ddr_clock();
++    const auto now = std::chrono::steady_clock::now();
++    if (sample > 0) {
++        ddr_mhz = sample;
++        last_valid = now;
++    } else if (now - last_valid >= std::chrono::seconds(2)) {
++        ddr_mhz = -1;
+     }
 -
 -    int temp = 0;
 -    for (auto &file : mem_temp_files) {
@@ -721,10 +734,6 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 -            temp = _temp;
 -    }
 -    mem_temp = temp / 1000;
-+    static msm_metrics::Temperatures sensors("/sys/class/hwmon",
-+        std::regex("ddr_?[0-9]*_thermal|ddrss_?[0-9]*_thermal|spd5118"));
-+    mem_temp = sensors.maximum();
-+    ddr_mhz = ddr_clock();
  }
  
  void update_procmem()
