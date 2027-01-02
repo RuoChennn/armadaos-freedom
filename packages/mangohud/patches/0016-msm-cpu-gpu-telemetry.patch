@@ -523,15 +523,25 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          }
      }
  }
-@@ -783,6 +803,17 @@
+@@ -783,6 +803,27 @@
      }
  
      if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram_temp]) {
 +        if (ddr_mhz > 0) {
++            if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
++                ImGui::TableNextRow();
 +            ImguiNextColumnFirstItem();
-+            HUDElements.TextColored(HUDElements.colors.ram, "DDR avg");
++            HUDElements.TextColored(HUDElements.colors.ram, "DDR");
++            ImGui::SameLine(0, 2.0f);
++            ImGui::PushFont(HUDElements.sw_stats->font_small);
++            HUDElements.TextColored(HUDElements.colors.ram, "avg");
++            ImGui::PopFont();
 +            ImguiNextColumnOrNewRow();
-+            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%d MHz", ddr_mhz);
++            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%d", ddr_mhz);
++            ImGui::SameLine(0, 1.0f);
++            ImGui::PushFont(HUDElements.sw_stats->font_small);
++            HUDElements.TextColored(HUDElements.colors.text, "MHz");
++            ImGui::PopFont();
 +        }
 +        if (mem_temp == -1) {
 +            ImguiNextColumnOrNewRow();
@@ -541,7 +551,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
          ImguiNextColumnOrNewRow();
          if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
              right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(mem_temp));
-@@ -1304,18 +1335,21 @@
+@@ -1304,18 +1345,28 @@
                  ImGui::SameLine(0,1.0f);
                  HUDElements.TextColored(HUDElements.colors.text, "%%");
              }
@@ -549,21 +559,29 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 -                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]){
 +            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]) {
 +                auto power_row = [](const char* label, float watts) {
++                    if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
++                        ImGui::TableNextRow();
 +                    ImguiNextColumnFirstItem();
 +                    HUDElements.TextColored(HUDElements.colors.battery, "%s", label);
                      ImguiNextColumnOrNewRow();
 -                    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact] && Battery_Stats.current_watt >= 10.0f)
 -                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.0f", Battery_Stats.current_watt);
-+                    if (watts < 0)
-+                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "N/A");
-                     else
+-                    else
 -                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", Battery_Stats.current_watt);
 -                    ImGui::SameLine(0,1.0f);
 -                    ImGui::PushFont(HUDElements.sw_stats->font_small);
 -                    HUDElements.TextColored(HUDElements.colors.text, "W");
 -                    ImGui::PopFont();
 -                }
-+                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f W", watts);
++                    if (watts < 0)
++                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "N/A");
++                    else {
++                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", watts);
++                        ImGui::SameLine(0, 1.0f);
++                        ImGui::PushFont(HUDElements.sw_stats->font_small);
++                        HUDElements.TextColored(HUDElements.colors.text, "W");
++                        ImGui::PopFont();
++                    }
 +                };
 +                power_row("BAT OUT", Battery_Stats.current_watt);
 +                if (Battery_Stats.usb_present)
@@ -573,7 +591,7 @@ Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
                  if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_time]) {
                      float hours;
                      float minutes;
-@@ -1343,7 +1377,7 @@
+@@ -1343,7 +1394,7 @@
  
                      right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%s", time_buffer);
                  }
