@@ -1,0 +1,11 @@
+[Unit]
+Description=On-demand DDR frequency telemetry
+ConditionPathExists=/sys/kernel/debug/qcom_stats/ddr_stats
+[Socket]
+ListenStream=/run/armada-ddr.sock
+SocketMode=0660
+SocketGroup=video
+Accept=yes
+MaxConnections=4
+[Install]
+WantedBy=sockets.target

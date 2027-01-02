@@ -57,3 +57,4 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
   Report the hottest Qualcomm CPU core and GPU sensor independently. Match
   both gpuss0 and gpuss_0 names and preserve explicit CPU sensor overrides.
   Discover GPU devfreq nodes, fall back to thermal zones, retry per-core clock reads and mark unavailable readings.
+  Discard stale GPU intervals. Enable armada-ddr.socket for optional DDR residency-weighted MHz. RAM temperature and battery watt options control the added rows. USB input requires a measured power_now supply. On Elden enable qcom_battmgr.elden_ibus=1 for this boot.

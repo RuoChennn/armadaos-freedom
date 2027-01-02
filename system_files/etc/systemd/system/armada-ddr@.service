@@ -1,0 +1,12 @@
+[Unit]
+Description=Read DDR residency for MangoHud
+[Service]
+DynamicUser=yes
+OpenFile=/sys/kernel/debug/qcom_stats/ddr_stats:stats:read-only
+StandardInput=socket
+StandardOutput=socket
+ExecStart=/usr/bin/python3 -I -B /etc/armada-ddr.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes

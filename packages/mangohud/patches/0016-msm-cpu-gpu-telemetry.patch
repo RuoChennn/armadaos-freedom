@@ -1,5 +1,134 @@
-Subject: [PATCH] msm: discover CPU and GPU telemetry and recover from missing readings
+Subject: [PATCH] Qualcomm CPU, GPU, DDR and directional power telemetry
 
+--- a/src/battery.cpp
++++ b/src/battery.cpp
+@@ -1,3 +1,4 @@
++#include <filesystem>
+ #include <spdlog/spdlog.h>
+ #include <filesystem.h>
+ #include <algorithm>
+@@ -124,63 +125,52 @@
+ }
+ 
+ float BatteryStats::getPower() {
+-    float power_w = 0.0f;
+-
+-    for (int i = 0; i < batt_count; i++) {
+-        string syspath = battPath[i];
+-        string current_now = syspath + "/current_now";
+-        string voltage_now = syspath + "/voltage_now";
+-        string power_now = syspath + "/power_now";
+-        string status = syspath + "/status";
+-
+-        {
+-            std::ifstream input(status);
+-            std::string line;
+-            if (std::getline(input, line)) {
+-                current_status = line;
+-                state[i] = current_status;
+-            }
+-        }
+-
+-        if (state[i] == "Charging" || state[i] == "Unknown" || state[i] == "Full") {
+-            // TODO if we have multiple batteries, we will return 0 if just one of them is charging
+-            return 0.0f;
+-        }
+-
+-        // Prefer current_now and voltage_now, but fall back to power_now (µW).
+-        if (fs::exists(current_now) && fs::exists(voltage_now)) {
+-            float i_ua = 0.0f;
+-            float v_uv = 0.0f;
+-
+-            {
+-                std::ifstream input(current_now);
+-                std::string line;
+-                if (std::getline(input, line)) {
+-                    i_ua = stof(line);
+-                }
+-            }
+-            {
+-                std::ifstream input(voltage_now);
+-                std::string line;
+-                if (std::getline(input, line)) {
+-                    v_uv = stof(line);
+-                }
+-            }
+-
+-            power_w += (std::fabs(i_ua) * std::fabs(v_uv)) * 1e-12f;
+-        }
+-        
+-        else if (fs::exists(power_now)) {
+-            std::ifstream input(power_now);
+-            std::string line;
+-            if (std::getline(input, line)) {
+-                power_w += std::fabs(stof(line)) / 10000000.0f;
+-            }
++    // Never multiply UCSI negotiated limits or count the mirrored WLS supply.
++    usb_input = -1;
++    usb_present = false;
++    std::error_code ec;
++    for (std::filesystem::directory_iterator it("/sys/class/power_supply", ec), end;
++         !ec && it != end; it.increment(ec)) {
++        const auto& dir = it->path();
++        std::string type;
++        if (!(std::ifstream(dir / "type") >> type) || type.rfind("USB", 0) != 0)
+             continue;
+-        }
+-    }
+-
+-    return power_w;
++        usb_present = true;
++        if (dir.filename().string().rfind("ucsi-", 0) == 0)
++            continue;
++        double uw;
++        if (std::ifstream(dir / "power_now") >> uw && uw >= 0 && std::isfinite(uw)) {
++            usb_input = uw / 1e6;
++            break;
++        }
++    }
++
++    float watts = 0;
++    for (int i = 0; i < batt_count; ++i) {
++        const auto& path = battPath[i];
++        std::ifstream status(path + "/status");
++        if (!std::getline(status, state[i]))
++            return -1;
++        current_status = state[i];
++        if (state[i] == "Charging" || state[i] == "Full")
++            continue;
++        double ua, uv, uw;
++        if (state[i] == "Not charging") {
++            if (std::ifstream(path + "/current_now") >> ua && ua == 0)
++                continue;
++            return -1;
++        }
++        if (state[i] != "Discharging")
++            return -1;
++        if (std::ifstream(path + "/current_now") >> ua &&
++            std::ifstream(path + "/voltage_now") >> uv && uv > 0)
++            watts += std::abs(ua) * uv / 1e12;
++        else if (std::ifstream(path + "/power_now") >> uw)
++            watts += std::abs(uw) / 1e6;
++        else
++            return -1;
++    }
++    return watts;
+ }
+ 
+ float BatteryStats::getTimeRemaining() {
+--- a/src/battery.h
++++ b/src/battery.h
+@@ -9,7 +9,9 @@
+         float getPercent();
+         float getTimeRemaining();
+         std::string battPath[2];
+-        float current_watt = 0;
++        float usb_input = -1;
++    bool usb_present = false;
++    float current_watt = 0;
+         float current_percent = 0;
+         float remaining_time = 0;
+         std::string current_status;
 --- a/src/cpu.cpp
 +++ b/src/cpu.cpp
 @@ -1,4 +1,5 @@
@@ -141,7 +270,33 @@ Subject: [PATCH] msm: discover CPU and GPU telemetry and recover from missing re
  
 --- a/src/gpu_fdinfo.cpp
 +++ b/src/gpu_fdinfo.cpp
-@@ -667,28 +667,9 @@
+@@ -382,7 +382,7 @@
+ 
+ int GPU_fdinfo::get_gpu_load()
+ {
+-    if (module == "msm_dpu")
++    if (module == "msm_dpu" || (module == "msm_drm" && msm_busy_stream.is_open()))
+         return get_msm_load();
+ 
+     if (module == "xe")
+@@ -552,6 +552,7 @@
+ 
+ int GPU_fdinfo::get_msm_load()
+ {
++    const auto start = os_time_get_nano();
+     msm_busy_stream.clear();
+     msm_busy_stream.seekg(0);
+     uint64_t busy_ns;
+@@ -559,7 +560,7 @@
+         msm_busy_ratio.reset();
+         return -1;
+     }
+-    return msm_busy_ratio.sample(busy_ns, os_time_get_nano());
++    return msm_busy_ratio.sample(busy_ns, start + (os_time_get_nano() - start) / 2);
+ }
+ 
+ int GPU_fdinfo::get_gpu_clock()
+@@ -667,37 +668,19 @@
  }
  
  void GPU_fdinfo::init_kgsl() {
@@ -167,13 +322,49 @@ Subject: [PATCH] msm: discover CPU and GPU telemetry and recover from missing re
 -        SPDLOG_WARN("kgsl: {}", ex.what());
 -        return;
 -    }
+-
+-    if (module == "msm_dpu") {
 +    auto sys_path = msm_metrics::gpu_path();
 +    if (sys_path.empty())
 +        sys_path = "/sys/class/kgsl/kgsl-3d0";
- 
-     if (module == "msm_dpu") {
++
++    if (module == "msm_dpu" || module == "msm_drm") {
          const std::string busy_path = sys_path + "/device/gpu_busy_time_ns";
-@@ -753,16 +734,12 @@
+         msm_busy_stream.open(busy_path);
+         if (msm_busy_stream.is_open())
+             SPDLOG_DEBUG("msm: whole-GPU busy counter {}", busy_path);
+     }
+ 
+-    // Only GPU clocks accessible
++    if (module == "msm_drm" && !msm_busy_stream.is_open())
++        kgsl_streams["gpu_busy_percentage"].open("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage");
+     for (std::string metric : {"cur_freq" }) {
+         std::string p = sys_path + "/" + metric;
+ 
+@@ -714,19 +697,10 @@
+ int GPU_fdinfo::get_kgsl_load() {
+     std::ifstream* s = &kgsl_streams["gpu_busy_percentage"];
+ 
+-    if (!s->is_open())
+-        return 0;
+-
+-    std::string usage_str;
+-
++    s->clear();
+     s->seekg(0);
+-
+-    std::getline(*s, usage_str);
+-
+-    if (usage_str.empty())
+-        return 0;
+-
+-    return std::stoi(usage_str);
++    int percent;
++    return (*s >> percent) && percent >= 0 && percent <= 100 ? percent : -1;
+ }
+ 
+ int GPU_fdinfo::get_kgsl_temp() {
+@@ -753,16 +727,12 @@
      if (!s->is_open())
          return 0;
  
@@ -195,7 +386,7 @@ Subject: [PATCH] msm: discover CPU and GPU telemetry and recover from missing re
  }
  
  void GPU_fdinfo::main_thread()
-@@ -808,7 +785,7 @@
+@@ -808,7 +778,7 @@
  
          if (module == "msm_drm")
              metrics.temp = get_kgsl_temp();
@@ -332,9 +523,178 @@ Subject: [PATCH] msm: discover CPU and GPU telemetry and recover from missing re
          }
      }
  }
+@@ -783,6 +803,17 @@
+     }
+ 
+     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram_temp]) {
++        if (ddr_mhz > 0) {
++            ImguiNextColumnFirstItem();
++            HUDElements.TextColored(HUDElements.colors.ram, "DDR avg");
++            ImguiNextColumnOrNewRow();
++            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%d MHz", ddr_mhz);
++        }
++        if (mem_temp == -1) {
++            ImguiNextColumnOrNewRow();
++            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "N/A");
++            return;
++        }
+         ImguiNextColumnOrNewRow();
+         if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
+             right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(mem_temp));
+@@ -1304,18 +1335,21 @@
+                 ImGui::SameLine(0,1.0f);
+                 HUDElements.TextColored(HUDElements.colors.text, "%%");
+             }
+-            if (Battery_Stats.current_watt != 0) {
+-                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]){
++            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]) {
++                auto power_row = [](const char* label, float watts) {
++                    ImguiNextColumnFirstItem();
++                    HUDElements.TextColored(HUDElements.colors.battery, "%s", label);
+                     ImguiNextColumnOrNewRow();
+-                    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact] && Battery_Stats.current_watt >= 10.0f)
+-                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.0f", Battery_Stats.current_watt);
++                    if (watts < 0)
++                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "N/A");
+                     else
+-                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", Battery_Stats.current_watt);
+-                    ImGui::SameLine(0,1.0f);
+-                    ImGui::PushFont(HUDElements.sw_stats->font_small);
+-                    HUDElements.TextColored(HUDElements.colors.text, "W");
+-                    ImGui::PopFont();
+-                }
++                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f W", watts);
++                };
++                power_row("BAT OUT", Battery_Stats.current_watt);
++                if (Battery_Stats.usb_present)
++                    power_row("USB IN", Battery_Stats.usb_input);
++            }
++            if (Battery_Stats.current_watt > 0) {
+                 if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_time]) {
+                     float hours;
+                     float minutes;
+@@ -1343,7 +1377,7 @@
+ 
+                     right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%s", time_buffer);
+                 }
+-            } else {
++            } else if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_watt]) {
+                 ImguiNextColumnOrNewRow();
+                 right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%s", ICON_FK_PLUG);
+             }
+--- a/src/memory.cpp
++++ b/src/memory.cpp
+@@ -1,3 +1,7 @@
++#include "msm_metrics.h"
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <chrono>
+ #include <array>
+ #include <fstream>
+ #include <map>
+@@ -34,32 +38,53 @@
+     swapused = meminfo["SwapTotal"] - meminfo["SwapFree"];
+ }
+ 
++int ddr_mhz = -1;
++
++static int ddr_clock() {
++    static int fd = -1;
++    static bool pending = false;
++    static std::chrono::steady_clock::time_point sent;
++    const auto now = std::chrono::steady_clock::now();
++    if (fd < 0) {
++        sockaddr_un addr = {AF_UNIX, "/run/armada-ddr.sock"};
++        if (access(addr.sun_path, W_OK))
++            return -1;
++        fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++        if (fd < 0 || connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr))) {
++            if (fd >= 0) close(fd);
++            fd = -1;
++            return -1;
++        }
++    }
++    int result = -1;
++    if (pending) {
++        char line[32] = {};
++        auto count = recv(fd, line, sizeof(line)-1, 0);
++        if (count < 0 && errno == EAGAIN && now - sent < std::chrono::seconds(2))
++            return ddr_mhz;
++        pending = false;
++        if (count <= 0 || now - sent > std::chrono::seconds(2)) {
++            close(fd);
++            fd = -1;
++            return -1;
++        }
++        result = std::atoi(line);
++    }
++    if (send(fd, "?", 1, MSG_NOSIGNAL) != 1) {
++        close(fd);
++        fd = -1;
++        return -1;
++    }
++    pending = true;
++    sent = now;
++    return result;
++}
++
+ void update_mem_temp() {
+-    static bool inited = false;
+-    static std::vector<std::ifstream> mem_temp_files;
+-
+-    if (!inited) {
+-        inited = true;
+-        std::string path = "/sys/class/hwmon/";
+-        auto dirs = ls(path.c_str(), "hwmon", LS_DIRS);
+-        for (auto &dir : dirs) {
+-            const auto name = read_line(path + dir + "/name");
+-            if (name == "spd5118" || name == "ddr_thermal")
+-                mem_temp_files.emplace_back(path + dir + "/temp1_input");
+-        }
+-        if (mem_temp_files.empty())
+-            SPDLOG_ERROR("failed to find known ram temp sensors");
+-    }
+-
+-    int temp = 0;
+-    for (auto &file : mem_temp_files) {
+-        int _temp;
+-        file.clear();
+-        file.seekg(0);
+-        if ((file >> _temp) && _temp > temp)
+-            temp = _temp;
+-    }
+-    mem_temp = temp / 1000;
++    static msm_metrics::Temperatures sensors("/sys/class/hwmon",
++        std::regex("ddr_?[0-9]*_thermal|ddrss_?[0-9]*_thermal|spd5118"));
++    mem_temp = sensors.maximum();
++    ddr_mhz = ddr_clock();
+ }
+ 
+ void update_procmem()
+--- a/src/memory.h
++++ b/src/memory.h
+@@ -5,7 +5,7 @@
+ #include <cstdint>
+ 
+ extern float memused, memmax, swapused;
+-extern int mem_temp;
++extern int mem_temp, ddr_mhz;
+ extern uint64_t proc_mem_resident, proc_mem_shared, proc_mem_virt;
+ 
+ void update_meminfo();
 --- a/src/msm_metrics.h
 +++ b/src/msm_metrics.h
-@@ -33,19 +33,51 @@
+@@ -21,7 +21,8 @@
+     int sample(uint64_t busy_ns, uint64_t time_ns)
+     {
+         int result = -1;
+-        if (initialized && busy_ns >= previous_busy && time_ns > previous_time) {
++        if (initialized && busy_ns >= previous_busy && time_ns > previous_time &&
++            time_ns - previous_time <= 3000000000ULL) {
+             const double percent = 100.0 * (busy_ns - previous_busy) /
+                                    (time_ns - previous_time);
+             result = static_cast<int>(std::lround(std::clamp(percent, 0.0, 100.0)));
+@@ -33,19 +34,51 @@
      }
  };
  
@@ -389,7 +749,7 @@ Subject: [PATCH] msm: discover CPU and GPU telemetry and recover from missing re
                  continue;
              std::error_code sensor_error;
              for (fs::directory_iterator sensor(it->path(), sensor_error), last;
-@@ -56,6 +88,20 @@
+@@ -56,6 +89,20 @@
                  if (input.is_open())
                      streams.push_back(std::move(input));
              }
@@ -410,7 +770,7 @@ Subject: [PATCH] msm: discover CPU and GPU telemetry and recover from missing re
          }
      }
  
-@@ -69,7 +115,7 @@
+@@ -69,7 +116,7 @@
              stream.clear();
              stream.seekg(0);
              int millidegrees;
